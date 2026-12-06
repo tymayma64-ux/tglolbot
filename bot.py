@@ -1,5 +1,8 @@
 import asyncio
 import json
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote
 from urllib.request import urlopen
 
@@ -13,6 +16,23 @@ MINI_APP_BASE_URL = "https://tymayma64-ux.github.io/tg-music-miniapp/"
 TRACKS_URL = f"{MINI_APP_BASE_URL}tracks.json"
 
 dp = Dispatcher()
+
+
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"Bot is running")
+
+    def log_message(self, format, *args):
+        return
+
+
+def start_health_server():
+    port = int(os.environ.get("PORT", 10000))
+    server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
 def load_tracks() -> list[dict]:
@@ -65,10 +85,10 @@ async def handle_search(message: Message):
 
 
 async def main():
+    start_health_server()
     bot = Bot(token=BOT_TOKEN)
     await dp.start_polling(bot)
 
 
 if __name__ == "__main__":
     asyncio.run(main())
- 
