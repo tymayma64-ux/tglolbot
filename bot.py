@@ -3,7 +3,7 @@ import json
 import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from urllib.request import urlopen
 
 from aiogram import Bot, Dispatcher, F
@@ -35,7 +35,7 @@ def start_health_server():
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
-def load_tracks() -> list[dict]:
+def load_local_tracks() -> list[dict]:
     try:
         with urlopen(TRACKS_URL, timeout=10) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -43,21 +43,45 @@ def load_tracks() -> list[dict]:
         return []
 
 
+def search_itunes(query: str) -> list[dict]:
+    params = urlencode({"term": query, "media": "music", "entity": "song", "limit": 8})
+    url = f"https://itunes.apple.com/search?{params}"
+    try:
+        with urlopen(url, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        results = []
+        for idx, item in enumerate(data.get("results", []), start=1):
+            preview = item.get("previewUrl")
+            title = item.get("trackName")
+            artist = item.get("artistName")
+            if preview and title and artist:
+                results.append({
+                    "id": str(item.get("trackId", idx)),
+                    "title": title,
+                    "artist": artist,
+                    "audioUrl": preview,
+                })
+        return results
+    except Exception:
+        return []
+
+
 def search_tracks(query: str) -> list[dict]:
     q = query.strip().lower()
-    tracks = load_tracks()
-    if not q:
-        return tracks
-    return [
-        t for t in tracks
+    local = load_local_tracks()
+    matched = [
+        t for t in local
         if q in t.get("title", "").lower() or q in t.get("artist", "").lower()
     ]
+    if matched:
+        return matched
+    return search_itunes(query.strip())
 
 
 @dp.message(CommandStart())
 async def cmd_start(message: Message):
     await message.answer(
-        "Напиши название песни или исполнителя — я найду трек и открою его в плеере."
+        "Напиши название песни или исполнителя — поищу в каталоге и открою плеер."
     )
 
 
@@ -65,13 +89,18 @@ async def cmd_start(message: Message):
 async def handle_search(message: Message):
     found = search_tracks(message.text)
     if not found:
-        await message.answer("Ничего не нашёл. Попробуй другое название или исполнителя.")
+        await message.answer("Ничего не нашёл. Попробуй другой запрос.")
         return
 
     builder = InlineKeyboardBuilder()
-    for track in found[:10]:
-        track_id = quote(track["id"])
-        url = f"{MINI_APP_BASE_URL}?track={track_id}"
+    for track in found[:8]:
+        query_str = urlencode({
+            "id": track.get("id", ""),
+            "title": track.get("title", ""),
+            "artist": track.get("artist", ""),
+            "audio": track.get("audioUrl", ""),
+        })
+        url = f"{MINI_APP_BASE_URL}?{query_str}"
         builder.button(
             text=f"▶️ {track['title']} — {track['artist']}",
             web_app=WebAppInfo(url=url),
